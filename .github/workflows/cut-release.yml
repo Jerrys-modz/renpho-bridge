@@ -1,0 +1,143 @@
+name: Cut release
+
+# One-click release: Actions tab → "Cut release" → Run workflow → enter a version such as 0.3.0.
+#
+# It bumps package.json, finalizes the CHANGELOG entry, commits to main, tags vX.Y.Z,
+# creates the GitHub release from that CHANGELOG entry, and starts the Docker workflow on the tag.
+#
+# CHANGELOG: if it has a "## Unreleased" section, that section becomes the release entry.
+# If it already has a "## X.Y.Z" section, it is used as written. Otherwise an entry is generated
+# from the commit subjects since the previous tag.
+#
+# Tags pushed with GITHUB_TOKEN do not start other workflows, so this workflow creates the
+# release itself and starts the Docker workflow with workflow_dispatch (which is allowed).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, without the v (e.g. 0.3.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check version
+        run: |
+          VERSION="${VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.2.3, got '$VERSION'"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v$VERSION" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check the tag is new
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Test
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Bump package version
+        run: |
+          current=$(node -p "require('./package.json').version")
+          if [ "$current" != "$VERSION" ]; then
+            npm version "$VERSION" --no-git-tag-version
+          fi
+
+      - name: Update CHANGELOG
+        run: |
+          today=$(date -u +%F)
+          # Text under "## Unreleased", if any (blank lines ignored).
+          unreleased=$(awk '/^## \[?Unreleased\]?/ { on=1; next } on && /^## / { exit } on && NF' CHANGELOG.md)
+          if grep -qE "^## \[?$VERSION\]?( |$)" CHANGELOG.md; then
+            echo "CHANGELOG already has a $VERSION entry; using it as written."
+          elif [ -n "$unreleased" ]; then
+            sed -i -E "0,/^## \[?Unreleased\]?.*/s//## $VERSION - $today/" CHANGELOG.md
+          else
+            # Drop an empty Unreleased heading; an entry is generated below.
+            sed -i -E '/^## \[?Unreleased\]?/,/^## /{/^## \[?Unreleased\]?/d;/^$/d}' CHANGELOG.md
+            prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
+            range=${prev:+$prev..HEAD}
+            {
+              echo "## $VERSION - $today"
+              echo
+              echo "### Changes"
+              git log --no-merges --format='- %s' $range
+              echo
+            } > /tmp/entry.md
+            # Insert before the first existing release heading (or append if there is none).
+            awk -v f=/tmp/entry.md '
+              !done && /^## / { while ((getline l < f) > 0) print l; done=1 }
+              { print }
+              END { if (!done) while ((getline l < f) > 0) print l }
+            ' CHANGELOG.md > /tmp/CHANGELOG.md
+            mv /tmp/CHANGELOG.md CHANGELOG.md
+          fi
+          # Release notes: the CHANGELOG section for this version, without its heading.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[?" v "\\]?( |$)" { on=1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > /tmp/notes.md
+          cat /tmp/notes.md
+          if ! grep -q '[^[:space:]]' /tmp/notes.md; then
+            echo "::error::The CHANGELOG entry for $VERSION is empty"
+            exit 1
+          fi
+          # Leave an empty Unreleased section at the top for the next release.
+          if ! grep -qE '^## \[?Unreleased\]?' CHANGELOG.md; then
+            sed -i '0,/^## /s//## Unreleased\n\n## /' CHANGELOG.md
+          fi
+
+      - name: Commit, tag and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Release $VERSION"
+          fi
+          git tag -a "$TAG" -m "$TAG"
+          git push origin HEAD:main
+          git push origin "$TAG"
+
+      - name: Create GitHub release
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file /tmp/notes.md
+
+      # The push to main above does not start the Docker workflow either, so start it for main
+      # (refreshes :latest) and for the tag (publishes X.Y.Z and X.Y).
+      - name: Start the Docker image builds
+        run: |
+          gh workflow run docker.yml --ref main
+          gh workflow run docker.yml --ref "$TAG"
