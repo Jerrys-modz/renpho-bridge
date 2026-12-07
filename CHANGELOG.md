@@ -1,7 +1,15 @@
 # Changelog
 
-All notable changes are listed here. To publish a release, update this file and push a tag such as `v0.1.0`;
-the Release workflow creates the GitHub release and the Docker workflow publishes the image tags.
+All notable changes are listed here. To publish a release, run the **Cut release** workflow (Actions tab →
+Cut release → Run workflow) with a version such as `0.3.0`. It turns the `## Unreleased` section below into
+that version's entry (or writes one from the commit subjects if there is none), bumps `package.json`, tags
+`v0.3.0`, creates the GitHub release and publishes the Docker image tags.
+
+Pushing a tag such as `v0.3.0` by hand still works: the Release workflow creates the GitHub release and the
+Docker workflow publishes the image tags.
+
+## Unreleased
+
 
 ## 0.2.0 - 2026-12-07
 
