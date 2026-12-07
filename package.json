@@ -1,6 +1,6 @@
 {
   "name": "sparkyfitness-renpho",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Community tool that syncs RENPHO smart tape measure and scale measurements into SparkyFitness",
   "license": "MIT",
   "type": "module",
