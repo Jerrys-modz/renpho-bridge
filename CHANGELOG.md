@@ -3,6 +3,21 @@
 All notable changes are listed here. To publish a release, update this file and push a tag such as `v0.1.0`;
 the Release workflow creates the GitHub release and the Docker workflow publishes the image tags.
 
+## 0.2.0 - 2026-12-07
+
+### Added
+- `RENPHO_AREA_CODE` sets the two-letter area used at login (default `US`), so accounts outside the US can sign in.
+- When a request fails with `fetch failed`, the log now includes the underlying network cause.
+
+### Fixed
+- Login no longer fails with RENPHO error -114: the `appVersion` and `platform` headers are always sent.
+- The Docker image is published again: GHCR needs a lowercase name (`ghcr.io/jerrys-modz/renpho-bridge`).
+
+### Changed
+- The image is based on `node:25-alpine` (was `node:22-alpine`).
+- arm64 images are built on native runners instead of under QEMU.
+- Updated dev dependencies and GitHub Actions.
+
 ## 0.1.0 - 2026-10-05
 
 ### Added
